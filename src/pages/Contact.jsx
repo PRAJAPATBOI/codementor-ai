@@ -60,7 +60,15 @@ function Contact() {
             <div className="contact-info-icon">✉</div>
             <div>
               <h3>Email</h3>
-              <p>Use the contact form to share your query.</p>
+              <p>
+                <a
+                  href="https://mail.google.com/mail/?view=cm&fs=1&to=prajapatramesh520@gmail.com"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  prajapatramesh520@gmail.com
+                </a>
+              </p>
             </div>
           </div>
 

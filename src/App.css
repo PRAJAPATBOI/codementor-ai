@@ -1278,6 +1278,19 @@ footer p {
   margin-top: 24px;
 }
 
+/* Contact Page Email Link */
+.contact-info-item a {
+  text-decoration: none;
+  font-weight: 500;
+  transition: all 0.3s ease;
+  overflow-wrap: anywhere;
+}
+
+/* Hover Effect */
+.contact-info-item a:hover {
+  color: #38bdf8;
+}
+
 .contact-info-item h3 {
   margin: 0 0 6px;
 }
