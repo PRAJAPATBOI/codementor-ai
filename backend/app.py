@@ -202,28 +202,53 @@ def hash_otp(email, otp):
     return hashlib.sha256(f"{email.lower()}:{otp}".encode("utf-8")).hexdigest()
 
 
-def send_otp_email(recipient_email, otp_code):
-    if not SMTP_EMAIL or not SMTP_APP_PASSWORD:
-        return False
+def send_otp_email(recipient_email: str, otp_code: str) -> None:
+    brevo_key = os.getenv("BREVO_API_KEY", "").strip()
+    sender_email = os.getenv("SMTP_EMAIL", "prajapatramesh520@gmail.com").strip()
+
+    if brevo_key:
+        payload = json.dumps({
+            "sender": {"name": "CodeMentor AI", "email": sender_email},
+            "to": [{"email": recipient_email}],
+            "subject": "Your CodeMentor AI Verification Code",
+            "textContent": (
+                f"Your CodeMentor AI verification code is: {otp_code}\n\n"
+                "This code expires in 10 minutes."
+            ),
+        }).encode("utf-8")
+
+        req = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=payload,
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_key,
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            if resp.status not in (200, 201, 202):
+                raise RuntimeError("Brevo email API failed.")
+        return
+
+    # Local fallback using Gmail SMTP
+    smtp_password = os.getenv("SMTP_APP_PASSWORD", "").strip()
+    if not sender_email or not smtp_password:
+        raise RuntimeError("Email credentials not configured.")
 
     msg = EmailMessage()
-    msg["Subject"] = f"{otp_code} is your CodeMentor AI verification code"
-    msg["From"] = f"CodeMentor AI <{SMTP_EMAIL}>"
+    msg["Subject"] = "Your CodeMentor AI Verification Code"
+    msg["From"] = f"CodeMentor AI <{sender_email}>"
     msg["To"] = recipient_email
     msg.set_content(
         f"Your CodeMentor AI verification code is: {otp_code}\n\n"
-        "Enter this 6-digit code to complete your registration. It expires in 10 minutes.\n\n"
-        "— CodeMentor AI | MBM University, Jodhpur"
+        "This code expires in 10 minutes."
     )
 
-    try:
-        with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=12) as server:
-            server.login(SMTP_EMAIL, SMTP_APP_PASSWORD)
-            server.send_message(msg)
-        return True
-    except Exception as exc:
-        print(f"[SMTP Error] Failed sending OTP to {recipient_email}: {exc}")
-        return False
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
+        server.login(sender_email, smtp_password)
+        server.send_message(msg)
 
 
 def get_active_key(custom_key):
