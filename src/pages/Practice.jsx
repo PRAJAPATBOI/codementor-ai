@@ -96,6 +96,7 @@ function Practice({ user }) {
   const gutterRef = useRef(null);
 
   useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
     const first = QUESTIONS[language]?.[0];
     setSelectedIndex(0);
     setCode(first?.starterCode || "");
@@ -658,8 +659,35 @@ function Practice({ user }) {
       {/* Main Split Workspace */}
       <div className="workspace-grid">
         <aside className="question-sidebar">
-          <h2>{language === "c" ? "C Problems" : "Python Problems"}</h2>
+          <div className="question-sidebar-header">
+            <h2>{language === "c" ? "C Problems" : "Python Problems"}</h2>
+            <span className="question-count-pill">
+              {selectedIndex + 1} / {questionList.length}
+            </span>
+          </div>
 
+          {/* Mobile Dropdown Selector */}
+          <div className="mobile-question-select-wrap">
+            <select
+              className="mobile-question-select"
+              aria-label="Select a coding problem"
+              value={selectedIndex}
+              onChange={(e) => handleQuestionSelect(Number(e.target.value))}
+            >
+              {questionList.map((q, idx) => {
+                const isSolved = solvedSet.has(`${language}:${q.id}`);
+                return (
+                  <option key={q.id} value={idx}>
+                    {isSolved
+                      ? `✓ ${q.title} (Solved)`
+                      : `${q.title} — ${q.difficulty}`}
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
+          {/* Desktop Scrollable Problem List */}
           <div className="question-list">
             {questionList.map((q, idx) => {
               const isSolved = solvedSet.has(`${language}:${q.id}`);

@@ -1000,16 +1000,65 @@ main {
   box-shadow: var(--shadow-card);
 }
 
-.question-sidebar h2 {
-  margin: 0 0 14px;
+.question-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.question-sidebar-header h2 {
+  margin: 0;
   font-size: 20px;
   font-weight: 800;
 }
 
+.question-count-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-terminal);
+  border: 1px solid var(--border-hairline);
+  color: var(--neon-cyan);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+/* Mobile-friendly native problem selector */
+.mobile-question-select-wrap {
+  display: none;
+  margin-bottom: 14px;
+}
+
+.mobile-question-select {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border-highlight);
+  background: var(--bg-terminal);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mobile-question-select:focus {
+  outline: none;
+  border-color: var(--neon-cyan);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.16);
+}
+
+/* Scrollable desktop problem list so brief & editor stay visible */
 .question-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  max-height: 225px;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 
 .question-item-btn {
@@ -1018,7 +1067,7 @@ main {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 10px 13px;
   text-align: left;
   color: #f1f5f9;
   background: var(--bg-terminal);
@@ -1036,7 +1085,7 @@ main {
 }
 
 .question-item-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
@@ -1363,6 +1412,20 @@ main {
 @media (max-width: 900px) {
   .workspace-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .mobile-question-select-wrap {
+    display: block;
+  }
+
+  .question-list {
+    display: none;
+  }
+
+  .question-sidebar {
+    padding: 16px;
   }
 }
 
