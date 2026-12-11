@@ -1,6 +1,10 @@
-
 import { useState } from "react";
+import emailjs from "@emailjs/browser";
 import "../App.css";
+
+const EMAILJS_SERVICE_ID = "service_phieuma";
+const EMAILJS_TEMPLATE_ID = "template_elwcqyv";
+const EMAILJS_PUBLIC_KEY = "8uG_NM9mmKNnBNoJz";
 
 function Contact() {
   const [formData, setFormData] = useState({
@@ -10,6 +14,7 @@ function Contact() {
     message: "",
   });
 
+  const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("");
 
   function handleChange(event) {
@@ -23,11 +28,39 @@ function Contact() {
     setStatus("");
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
-    setStatus(
-      "Demo only: your message has not been sent or saved."
-    );
+    setSending(true);
+    setStatus("");
+
+    try {
+      await emailjs.send(
+        EMAILJS_SERVICE_ID,
+        EMAILJS_TEMPLATE_ID,
+        {
+          name: formData.name,
+          email: formData.email,
+          subject: formData.subject,
+          message: formData.message,
+          to_email: "prajapatramesh520@gmail.com",
+        },
+        { publicKey: EMAILJS_PUBLIC_KEY }
+      );
+
+      setStatus("Message sent! We will get back to you soon.");
+      setFormData({
+        name: "",
+        email: "",
+        subject: "",
+        message: "",
+      });
+    } catch (error) {
+      setStatus(
+        error?.text || "Failed to send message. Please try again later."
+      );
+    } finally {
+      setSending(false);
+    }
   }
 
   return (
@@ -161,8 +194,9 @@ function Contact() {
             <button
               type="submit"
               className="btn btn-primary contact-submit"
+              disabled={sending}
             >
-              Send Message →
+              {sending ? "Sending Message..." : "Send Message →"}
             </button>
 
             {status && (
@@ -172,8 +206,7 @@ function Contact() {
             )}
 
             <p className="contact-form-note">
-              Frontend demo only. This form does not send or store
-              messages.
+              Messages are delivered directly to our team inbox.
             </p>
           </form>
         </div>

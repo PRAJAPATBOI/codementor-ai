@@ -1,16 +1,14 @@
-import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, Navigate, useParams } from "react-router-dom";
 import { QUESTIONS } from "../data/questions";
 import {
   getLocalHistory,
-  getStudentProfile,
   recordLocalAttempt,
   runPythonInBrowser,
-  saveStudentProfile,
 } from "../utils/codeRunner";
 import "../App.css";
 
-const API_BASE_URL = "http://127.0.0.1:5000";
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:5000";
 
 function formatDuration(totalSeconds) {
   const mins = Math.floor(totalSeconds / 60);
@@ -18,40 +16,56 @@ function formatDuration(totalSeconds) {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-function Practice() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const initialLanguage =
-    searchParams.get("language") === "python" ? "python" : "c";
+function renderFormattedText(text) {
+  if (!text) return null;
+  return text.split("\n").map((line, lineIdx) => {
+    const cleanedLine = line.replace(/^\s*[-*•]\s+/, "• ");
+    const parts = cleanedLine.split(/(\*\*[^*]+\*\*)/g);
+    return (
+      <div key={lineIdx} style={{ marginBottom: line.trim() ? "8px" : "4px" }}>
+        {parts.map((part, idx) =>
+          part.startsWith("**") && part.endsWith("**") ? (
+            <strong key={idx}>{part.slice(2, -2)}</strong>
+          ) : (
+            <span key={idx}>{part}</span>
+          )
+        )}
+      </div>
+    );
+  });
+}
 
-  // Persistent Student Profile (survives browser reloads & long-term usage)
-  const [profile, setProfile] = useState(() => getStudentProfile());
-  const [nameInput, setNameInput] = useState(() => getStudentProfile().name);
-  const [apiKeyInput, setApiKeyInput] = useState(
-    () => getStudentProfile().customApiKey
-  );
-  const [showProfileBox, setShowProfileBox] = useState(false);
-  const [profileSavedMsg, setProfileSavedMsg] = useState("");
+function Practice({ user }) {
+  const { lang } = useParams();
+  const language = (lang || "").toLowerCase();
 
-  const [language, setLanguage] = useState(initialLanguage);
+  if (language !== "c" && language !== "python") {
+    return <Navigate to="/dashboard" replace />;
+  }
+
+  const questionList = QUESTIONS[language] || [];
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [code, setCode] = useState(QUESTIONS[initialLanguage][0].starterCode);
+  const currentQuestion = questionList[selectedIndex] || questionList[0];
+
+  const [code, setCode] = useState(currentQuestion?.starterCode || "");
+  const [customInput, setCustomInput] = useState(
+    currentQuestion?.sampleInput || ""
+  );
   const [hintsEnabled, setHintsEnabled] = useState(true);
   const [isLoadingMentor, setIsLoadingMentor] = useState(false);
   const [mentorResponse, setMentorResponse] = useState(
-    "Select a problem, write your solution in the editor, and click Run Code or ask CodeMentor AI for an indirect hint."
+    "Write your solution in the editor, click Run Code ▶ in the top bar, or click Ask AI Mentor ✦ for a conceptual hint."
   );
 
-  // Code Execution & Test Case Output State
   const [isRunningCode, setIsRunningCode] = useState(false);
   const [runResult, setRunResult] = useState(null);
 
-  // On-demand AI Learning Feedback State
   const [showFeedback, setShowFeedback] = useState(false);
   const [isLoadingFeedback, setIsLoadingFeedback] = useState(false);
   const [feedbackReport, setFeedbackReport] = useState("");
 
-  // Persistent Student History State
   const [showHistory, setShowHistory] = useState(false);
+  const [showAllHistory, setShowAllHistory] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
   const [historyData, setHistoryData] = useState(() => ({
     solvedProblems: [],
@@ -59,26 +73,47 @@ function Practice() {
     recentActivity: getLocalHistory(),
   }));
 
-  // Live session telemetry synced with backend SQLite logs
+  const [userApiKey, setUserApiKey] = useState(
+    () =>
+      user?.customApiKey ||
+      localStorage.getItem(
+        `codementor_groq_key_${(user?.email || "").toLowerCase()}`
+      ) ||
+      ""
+  );
+  const [showKeyModal, setShowKeyModal] = useState(false);
+  const [draftApiKey, setDraftApiKey] = useState("");
+
   const [telemetry, setTelemetry] = useState({
     secondsWithHintsOn: 0,
     secondsWithHintsOff: 0,
     hintsRequested: 0,
-    codeChecks: 0,
     errorCounts: {},
     totalTokensUsed: 0,
   });
 
-  const questionList = QUESTIONS[language];
-  const currentQuestion = questionList[selectedIndex] || questionList[0];
+  const textareaRef = useRef(null);
+  const gutterRef = useRef(null);
 
-  // Fetch persistent student history on load so solved badges & past progress persist across reloads
   useEffect(() => {
-    fetchPersistentHistory(profile.id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const first = QUESTIONS[language]?.[0];
+    setSelectedIndex(0);
+    setCode(first?.starterCode || "");
+    setCustomInput(first?.sampleInput || "");
+    setRunResult(null);
+    setMentorResponse(
+      `Loaded ${
+        language === "c" ? "C Programming" : "Python Programming"
+      } workspace. Start with Problem 1 or pick any challenge on the left.`
+    );
+  }, [language]);
 
-  // Track active engagement duration split by Hints ON vs Hints OFF
+  useEffect(() => {
+    if (user?.email) {
+      fetchPersistentHistory(user.email);
+    }
+  }, [user]);
+
   useEffect(() => {
     const timer = setInterval(() => {
       setTelemetry((prev) => ({
@@ -91,14 +126,15 @@ function Practice() {
           : prev.secondsWithHintsOff,
       }));
     }, 1000);
-
     return () => clearInterval(timer);
   }, [hintsEnabled]);
 
-  async function fetchPersistentHistory(studentId) {
+  async function fetchPersistentHistory(studentEmail) {
     setIsLoadingHistory(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/history/${studentId}`);
+      const res = await fetch(
+        `${API_BASE_URL}/api/history/${encodeURIComponent(studentEmail)}`
+      );
       if (res.ok) {
         const data = await res.json();
         setHistoryData({
@@ -124,7 +160,6 @@ function Practice() {
         }
       }
     } catch {
-      // Fallback gracefully to local browser history if offline
       setHistoryData((prev) => ({
         ...prev,
         recentActivity: getLocalHistory(),
@@ -134,32 +169,11 @@ function Practice() {
     }
   }
 
-  function handleSaveProfile(e) {
-    e.preventDefault();
-    saveStudentProfile({ name: nameInput, customApiKey: apiKeyInput });
-    const updated = getStudentProfile();
-    setProfile(updated);
-    setProfileSavedMsg("Saved! Your progress and settings will stay linked to this browser.");
-    setTimeout(() => setProfileSavedMsg(""), 3500);
-  }
-
-  function handleLanguageChange(newLang) {
-    setLanguage(newLang);
-    setSelectedIndex(0);
-    setCode(QUESTIONS[newLang][0].starterCode);
-    setRunResult(null);
-    setMentorResponse(
-      `Switched to ${
-        newLang === "c" ? "C Programming" : "Python Programming"
-      }. Start with Question 1 or choose any problem on the left.`
-    );
-    setSearchParams({ language: newLang });
-  }
-
   function handleQuestionSelect(index) {
-    const chosen = QUESTIONS[language][index];
+    const chosen = questionList[index];
     setSelectedIndex(index);
     setCode(chosen.starterCode);
+    setCustomInput(chosen.sampleInput || "");
     setRunResult(null);
     setMentorResponse(
       `Loaded "${chosen.title}". Focus concept: ${chosen.concept}. Try writing your own logic first!`
@@ -167,9 +181,10 @@ function Practice() {
   }
 
   function handleEditorKeyDown(event) {
+    const { selectionStart, selectionEnd } = event.target;
+
     if (event.key === "Tab") {
       event.preventDefault();
-      const { selectionStart, selectionEnd } = event.target;
       const updated =
         code.substring(0, selectionStart) +
         "    " +
@@ -177,9 +192,43 @@ function Practice() {
       setCode(updated);
 
       requestAnimationFrame(() => {
-        event.target.selectionStart = selectionStart + 4;
-        event.target.selectionEnd = selectionStart + 4;
+        if (textareaRef.current) {
+          textareaRef.current.selectionStart = selectionStart + 4;
+          textareaRef.current.selectionEnd = selectionStart + 4;
+        }
       });
+      return;
+    }
+
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const textBefore = code.substring(0, selectionStart);
+      const currentLine = textBefore.split("\n").pop() || "";
+      const leadingSpaces = currentLine.match(/^\s*/)?.[0] || "";
+      const trimmedLine = currentLine.trimEnd();
+      const extraIndent =
+        trimmedLine.endsWith(":") || trimmedLine.endsWith("{") ? "    " : "";
+      const insertion = "\n" + leadingSpaces + extraIndent;
+
+      const updated =
+        code.substring(0, selectionStart) +
+        insertion +
+        code.substring(selectionEnd);
+      setCode(updated);
+
+      const newCursorPos = selectionStart + insertion.length;
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.selectionStart = newCursorPos;
+          textareaRef.current.selectionEnd = newCursorPos;
+        }
+      });
+    }
+  }
+
+  function handleEditorScroll() {
+    if (textareaRef.current && gutterRef.current) {
+      gutterRef.current.scrollTop = textareaRef.current.scrollTop;
     }
   }
 
@@ -189,8 +238,8 @@ function Practice() {
       loading: true,
       runtime:
         language === "python"
-          ? "Running Python 3 Code..."
-          : "Compiling & Running C Code...",
+          ? "Running Python 3..."
+          : "Compiling & Running C...",
     });
 
     try {
@@ -201,13 +250,11 @@ function Practice() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sessionId: profile.id,
-          studentName: profile.name,
-          customApiKey: profile.customApiKey,
+          sessionId: user.email,
           problemId: currentQuestion.id,
           problemTitle: currentQuestion.title,
           code,
-          sampleInput: currentQuestion.sampleInput,
+          sampleInput: customInput,
           expectedOutput: currentQuestion.sampleOutput,
         }),
       });
@@ -234,16 +281,13 @@ function Practice() {
         passed: outcome.passed ? 1 : 0,
       });
 
-      if (outcome.passed) {
-        fetchPersistentHistory(profile.id);
-      }
+      fetchPersistentHistory(user.email);
     } catch (err) {
-      // Fallback to browser Pyodide if backend is temporarily unreachable
       if (language === "python") {
         try {
           const pyOut = await runPythonInBrowser(
             code,
-            currentQuestion.sampleInput,
+            customInput,
             currentQuestion.sampleOutput
           );
           setRunResult({
@@ -256,7 +300,7 @@ function Practice() {
           });
           return;
         } catch {
-          // Fall through to error display
+          // fall through
         }
       }
       setRunResult({
@@ -272,19 +316,33 @@ function Practice() {
     }
   }
 
-  async function callMentorApi(actionType) {
-    if (actionType === "hint" && !hintsEnabled) {
+  function handleSaveUserApiKey(e) {
+    e.preventDefault();
+    const cleaned = draftApiKey.trim();
+    if (!cleaned) return;
+    localStorage.setItem(
+      `codementor_groq_key_${(user?.email || "").toLowerCase()}`,
+      cleaned
+    );
+    setUserApiKey(cleaned);
+    setDraftApiKey("");
+    setShowKeyModal(false);
+    setMentorResponse(
+      "Personal Groq API key saved! Your AI Mentor hints and feedback reports will now use your dedicated token quota."
+    );
+  }
+
+  async function handleAskMentor() {
+    if (!hintsEnabled) {
       setMentorResponse(
-        "Hints are currently turned OFF. Turn Hints ON above if you want concept-level guidance, or keep solving independently!"
+        "Hints are currently turned OFF. Turn Hints ON in the top bar if you want concept-level guidance."
       );
       return;
     }
 
     setIsLoadingMentor(true);
     setMentorResponse(
-      actionType === "hint"
-        ? "CodeMentor AI is analyzing your logic to prepare an indirect hint..."
-        : "CodeMentor AI is checking your syntax and logic..."
+      "CodeMentor AI is analyzing your code to prepare a conceptual hint..."
     );
 
     try {
@@ -292,24 +350,22 @@ function Practice() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sessionId: profile.id,
-          studentName: profile.name,
-          customApiKey: profile.customApiKey,
+          sessionId: user.email,
           language,
           problemId: currentQuestion.id,
           problemTitle: currentQuestion.title,
           problemDescription: currentQuestion.description,
           conceptTag: currentQuestion.concept,
           code,
-          actionType,
+          actionType: "hint",
           hintsEnabled,
           hintsOnSeconds: telemetry.secondsWithHintsOn,
           hintsOffSeconds: telemetry.secondsWithHintsOff,
+          customApiKey: userApiKey,
         }),
       });
 
       const data = await response.json();
-
       if (!response.ok) {
         throw new Error(data.error || "Failed to reach CodeMentor AI backend.");
       }
@@ -321,7 +377,7 @@ function Practice() {
         language,
         problem_id: currentQuestion.id,
         problem_title: currentQuestion.title,
-        action_type: actionType,
+        action_type: "hint",
         error_category: data.errorCategory || "none",
       });
 
@@ -339,19 +395,16 @@ function Practice() {
 
         return {
           ...prev,
-          hintsRequested:
-            actionType === "hint"
-              ? prev.hintsRequested + 1
-              : prev.hintsRequested,
-          codeChecks:
-            actionType === "check" ? prev.codeChecks + 1 : prev.codeChecks,
+          hintsRequested: prev.hintsRequested + 1,
           errorCounts: updatedErrors,
           totalTokensUsed: prev.totalTokensUsed + tokensAdded,
         };
       });
+
+      fetchPersistentHistory(user.email);
     } catch (err) {
       setMentorResponse(
-        `Backend connection notice: ${err.message}. Make sure "python app.py" is running on port 5000.`
+        `Backend notice: ${err.message}. Ensure Flask is running on port 5000.`
       );
     } finally {
       setIsLoadingMentor(false);
@@ -366,6 +419,7 @@ function Practice() {
 
     setShowFeedback(true);
     setShowHistory(false);
+    setShowKeyModal(false);
     setIsLoadingFeedback(true);
     setFeedbackReport("Generating your personalized learning report...");
 
@@ -374,29 +428,21 @@ function Practice() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          sessionId: profile.id,
-          customApiKey: profile.customApiKey,
+          sessionId: user.email,
           hintsOnSeconds: telemetry.secondsWithHintsOn,
           hintsOffSeconds: telemetry.secondsWithHintsOff,
+          customApiKey: userApiKey,
         }),
       });
 
       const data = await response.json();
       if (!response.ok) {
-        throw new Error(data.error || "Unable to generate learning report.");
+        throw new Error(data.error || "Unable to generate report.");
       }
 
       setFeedbackReport(data.report);
-      if (data.metrics?.totalTokensUsed) {
-        setTelemetry((prev) => ({
-          ...prev,
-          totalTokensUsed: data.metrics.totalTokensUsed,
-        }));
-      }
     } catch (err) {
-      setFeedbackReport(
-        `Could not load AI feedback report: ${err.message}. Ensure the Flask server is running.`
-      );
+      setFeedbackReport(`Could not load report: ${err.message}`);
     } finally {
       setIsLoadingFeedback(false);
     }
@@ -409,81 +455,39 @@ function Practice() {
     }
     setShowHistory(true);
     setShowFeedback(false);
-    await fetchPersistentHistory(profile.id);
+    setShowKeyModal(false);
+    await fetchPersistentHistory(user.email);
   }
 
   function handleResetCode() {
     setCode(currentQuestion.starterCode);
+    setCustomInput(currentQuestion.sampleInput || "");
     setRunResult(null);
     setMentorResponse("Editor reset to starter template.");
   }
 
   const totalSeconds =
     telemetry.secondsWithHintsOn + telemetry.secondsWithHintsOff;
-  const repeatedErrors = Object.entries(telemetry.errorCounts).filter(
-    ([, count]) => count > 1
-  );
-
   const solvedSet = new Set(
     (historyData.solvedProblems || []).map(
       (item) => `${item.language}:${item.problemId}`
     )
   );
+  const lineCount = Math.max(code.split("\n").length, 15);
 
   return (
     <section className="practice-page">
-      <div className="practice-heading">
-        <span className="hero-badge">AI-GUIDED CODING WORKSPACE</span>
-        <h1>Learn. Practice. Improve.</h1>
-        <p>
-          Choose a language and problem, run your code against test cases, and
-          get indirect concept hints without spoiling the solution.
-        </p>
-      </div>
-
-      {/* Language Selector */}
-      <div className="practice-language-grid">
-        <button
-          type="button"
-          className={`practice-language-card ${
-            language === "c" ? "selected" : ""
-          }`}
-          onClick={() => handleLanguageChange("c")}
-        >
-          <span className="language-icon c-icon">C</span>
-          <span className="practice-card-title">C Programming</span>
-          <span className="practice-card-description">
-            Master variables, conditions, loops, and functions.
-          </span>
-          <span className="practice-card-action">
-            {language === "c" ? "Selected ✓" : "Select C"}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`practice-language-card ${
-            language === "python" ? "selected" : ""
-          }`}
-          onClick={() => handleLanguageChange("python")}
-        >
-          <span className="language-icon python-icon">Py</span>
-          <span className="practice-card-title">Python Programming</span>
-          <span className="practice-card-description">
-            Practice Python syntax, strings, lists, and logic.
-          </span>
-          <span className="practice-card-action">
-            {language === "python" ? "Selected ✓" : "Select Python"}
-          </span>
-        </button>
-      </div>
-
-      {/* Session Telemetry, Student Profile & Hints Toggle Bar */}
+      {/* Top IDE Navigation & Telemetry Bar */}
       <div className="mentor-toolbar">
         <div className="mentor-stats">
-          <span>
-            Student:{" "}
-            <strong>{profile.name || profile.id.slice(0, 12)}</strong>
+          <Link
+            to="/dashboard"
+            className="btn btn-secondary feedback-trigger-btn"
+          >
+            ← All Languages
+          </Link>
+          <span className="hero-badge">
+            {language === "c" ? "C Programming" : "Python Programming"}
           </span>
           <span>
             Solved: <strong>{solvedSet.size}</strong>
@@ -495,20 +499,29 @@ function Practice() {
             Hints ON:{" "}
             <strong>{formatDuration(telemetry.secondsWithHintsOn)}</strong>
           </span>
-          <span>
-            Hints OFF:{" "}
-            <strong>{formatDuration(telemetry.secondsWithHintsOff)}</strong>
-          </span>
         </div>
 
         <div className="mentor-controls">
+          {!userApiKey && (
+            <button
+              type="button"
+              className="btn btn-mentor feedback-trigger-btn"
+              onClick={() => {
+                setShowKeyModal((prev) => !prev);
+                setShowHistory(false);
+                setShowFeedback(false);
+              }}
+            >
+              + Add Groq Key
+            </button>
+          )}
+
           <button
             type="button"
             className={`hint-toggle-btn ${
               hintsEnabled ? "hints-on" : "hints-off"
             }`}
             onClick={() => setHintsEnabled((prev) => !prev)}
-            aria-pressed={hintsEnabled}
           >
             {hintsEnabled ? "Hints: ON" : "Hints: OFF"}
           </button>
@@ -518,7 +531,7 @@ function Practice() {
             className="btn btn-secondary feedback-trigger-btn"
             onClick={handleToggleHistory}
           >
-            {showHistory ? "Hide History" : "My History"}
+            {showHistory ? "Hide History" : "Recent Activity"}
           </button>
 
           <button
@@ -526,104 +539,66 @@ function Practice() {
             className="btn btn-secondary feedback-trigger-btn"
             onClick={handleToggleFeedback}
           >
-            {showFeedback ? "Hide Report" : "Learning Feedback"}
-          </button>
-
-          <button
-            type="button"
-            className="btn btn-secondary feedback-trigger-btn"
-            onClick={() => setShowProfileBox((prev) => !prev)}
-          >
-            {showProfileBox ? "Close Settings" : "Profile / API Key"}
+            {showFeedback ? "Hide Report" : "AI Feedback Report"}
           </button>
         </div>
       </div>
 
-      {/* Optional Student Name & Personal Groq API Key Panel */}
-      {showProfileBox && (
-        <form className="learning-feedback-panel" onSubmit={handleSaveProfile}>
-          <h3>Student Identity & Optional Custom Groq API Key</h3>
-          <p>
-            Your progress is automatically saved to ID{" "}
-            <strong>{profile.id}</strong>. Add your name to label your
-            history, or optionally use your own free Groq API key (leave blank
-            to use the built-in server key).
-          </p>
-
-          <div className="profile-form-grid">
-            <div className="contact-field">
-              <label htmlFor="studentName">Student Name / Roll No (Optional)</label>
-              <input
-                id="studentName"
-                type="text"
-                placeholder="e.g., Ramesh Prajapat"
-                value={nameInput}
-                onChange={(e) => setNameInput(e.target.value)}
-              />
-            </div>
-
-            <div className="contact-field">
-              <label htmlFor="customGroqKey">
-                Personal Groq API Key (Optional — gsk_...)
-              </label>
-              <input
-                id="customGroqKey"
-                type="password"
-                placeholder="Leave blank to use default CodeMentor key"
-                value={apiKeyInput}
-                onChange={(e) => setApiKeyInput(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="editor-actions">
-            <button type="submit" className="btn btn-primary feedback-trigger-btn">
-              Save Profile Settings
+      {/* Conditional Add Groq API Key Panel (only shown if key not yet added) */}
+      {showKeyModal && !userApiKey && (
+        <div className="learning-feedback-panel">
+          <h3>Unlock Higher Token Limits with Your Free Groq API Key</h3>
+          <ol className="api-steps-list">
+            <li>
+              Visit{" "}
+              <a
+                href="https://console.groq.com/keys"
+                target="_blank"
+                rel="noreferrer"
+              >
+                console.groq.com/keys
+              </a>{" "}
+              and sign in.
+            </li>
+            <li>
+              Click <strong>Create API Key</strong>, copy the{" "}
+              <code>gsk_...</code> key, and paste it below.
+            </li>
+          </ol>
+          <form onSubmit={handleSaveUserApiKey} className="inline-key-form">
+            <input
+              type="text"
+              required
+              placeholder="Paste your gsk_... API key here"
+              value={draftApiKey}
+              onChange={(e) => setDraftApiKey(e.target.value)}
+            />
+            <button
+              type="submit"
+              className="btn btn-primary feedback-trigger-btn"
+            >
+              Save Key
             </button>
-            {profileSavedMsg && (
-              <span className="profile-saved-note">{profileSavedMsg}</span>
-            )}
-          </div>
-        </form>
+          </form>
+        </div>
       )}
 
-      {/* Persistent 6-Month Student Progress & History Panel */}
+      {/* Recent 10 Activities Panel */}
       {showHistory && (
         <div className="learning-feedback-panel">
-          <h3>
-            Saved Practice History{" "}
-            {profile.name ? `— ${profile.name}` : `(${profile.id})`}
-          </h3>
+          <h3>Recent Practice Activity — {user.email}</h3>
           {isLoadingHistory ? (
-            <p>Loading your saved history...</p>
+            <p>Loading your activity...</p>
           ) : (
-            <>
-              <p>
-                <strong>Solved Problems ({solvedSet.size}):</strong>{" "}
-                {historyData.solvedProblems.length > 0
-                  ? historyData.solvedProblems
-                      .map(
-                        (p) =>
-                          `${p.problemTitle} (${p.language.toUpperCase()})`
-                      )
-                      .join(" · ")
-                  : "None solved yet — pass a test case using Run Code!"}
-              </p>
-
-              {Object.keys(historyData.repeatedErrors || {}).length > 0 && (
-                <p>
-                  <strong>Past Mistake Patterns:</strong>{" "}
-                  {Object.entries(historyData.repeatedErrors)
-                    .map(([k, v]) => `${k.replaceAll("_", " ")} (${v}x)`)
-                    .join(", ")}
-                </p>
-              )}
-
-              <div className="history-list">
-                {historyData.recentActivity.length === 0 ? (
-                  <p>No recorded attempts yet. Start coding below!</p>
-                ) : (
-                  historyData.recentActivity.slice(0, 12).map((item, idx) => (
+            <div className="history-list">
+              {historyData.recentActivity.length === 0 ? (
+                <p>No recorded attempts yet. Run your first solution below!</p>
+              ) : (
+                <>
+                  {(showAllHistory
+                    ? historyData.recentActivity
+                    : historyData.recentActivity.slice(0, 10)
+                  ).map((item, idx) => (
                     <div key={item.id || idx} className="history-row">
                       <span>
                         <strong>{item.problem_title || "Problem"}</strong> (
@@ -648,44 +623,40 @@ function Practice() {
                           : ""}
                       </span>
                     </div>
-                  ))
-                )}
-              </div>
-            </>
+                  ))}
+
+                  {historyData.recentActivity.length > 10 && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary feedback-trigger-btn"
+                      onClick={() => setShowAllHistory((prev) => !prev)}
+                    >
+                      {showAllHistory
+                        ? "Show Recent 10 Only"
+                        : `Show All (${historyData.recentActivity.length})`}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           )}
         </div>
       )}
 
-      {/* On-Demand AI Learning Feedback Report */}
+      {/* AI Learning Feedback Report */}
       {showFeedback && (
         <div className="learning-feedback-panel">
           <h3>On-Demand AI Learning Feedback</h3>
-          <p>
-            <strong>Session Metrics:</strong>{" "}
-            {formatDuration(telemetry.secondsWithHintsOn)} with Hints ON ·{" "}
-            {formatDuration(telemetry.secondsWithHintsOff)} with Hints OFF ·{" "}
-            {telemetry.hintsRequested} hints · {telemetry.codeChecks} checks ·{" "}
-            {telemetry.totalTokensUsed} LLM tokens logged
-          </p>
-          {repeatedErrors.length > 0 && (
-            <p>
-              <strong>Repeated Mistake Patterns:</strong>{" "}
-              {repeatedErrors
-                .map(
-                  ([err, count]) => `${err.replaceAll("_", " ")} (${count}x)`
-                )
-                .join(", ")}
-            </p>
-          )}
-          <p style={{ whiteSpace: "pre-line" }}>
-            {isLoadingFeedback ? "Analyzing your session logs..." : feedbackReport}
-          </p>
+          <div style={{ marginTop: "10px", color: "#cbd5e1", lineHeight: 1.7 }}>
+            {isLoadingFeedback
+              ? "Analyzing your session logs..."
+              : renderFormattedText(feedbackReport)}
+          </div>
         </div>
       )}
 
-      {/* Main Split Workspace: Problem List + Code Editor & Mentor */}
+      {/* Main Split Workspace */}
       <div className="workspace-grid">
-        {/* Left Column: Question List & Active Problem Details */}
         <aside className="question-sidebar">
           <h2>{language === "c" ? "C Problems" : "Python Problems"}</h2>
 
@@ -730,7 +701,6 @@ function Practice() {
           </div>
         </aside>
 
-        {/* Right Column: Code Editor, Output Console & Indirect AI Mentor */}
         <div className="editor-column">
           <div className="code-window">
             <div className="code-window-header editor-topbar">
@@ -745,56 +715,76 @@ function Practice() {
                 </span>
               </div>
 
-              <button
-                type="button"
-                className="reset-code-btn"
-                onClick={handleResetCode}
-              >
-                Reset Code
-              </button>
+              <div className="editor-toolbar-btns">
+                <button
+                  type="button"
+                  className="reset-code-btn"
+                  onClick={handleResetCode}
+                  title="Reset editor to starter template"
+                >
+                  Reset
+                </button>
+
+                <button
+                  type="button"
+                  className="toolbar-action-btn btn-mentor"
+                  onClick={handleAskMentor}
+                  disabled={isLoadingMentor || !hintsEnabled}
+                  title={
+                    hintsEnabled
+                      ? "Get a conceptual hint or error explanation without spoilers"
+                      : "Turn Hints ON in the top bar to ask AI Mentor"
+                  }
+                >
+                  {isLoadingMentor
+                    ? "Thinking..."
+                    : hintsEnabled
+                    ? "Ask AI Mentor ✦"
+                    : "Hints OFF"}
+                </button>
+
+                <button
+                  type="button"
+                  className="toolbar-action-btn btn-run"
+                  onClick={handleRunCode}
+                  disabled={isRunningCode}
+                >
+                  {isRunningCode ? "Running..." : "Run Code ▶"}
+                </button>
+              </div>
             </div>
 
-            <textarea
-              className="code-editor-textarea"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={handleEditorKeyDown}
-              spellCheck={false}
-              aria-label="Programming code editor"
-              rows={14}
-            />
+            <div className="ide-editor-shell">
+              <div className="ide-line-gutter" ref={gutterRef} aria-hidden="true">
+                {Array.from({ length: lineCount }, (_, i) => (
+                  <div key={i + 1}>{i + 1}</div>
+                ))}
+              </div>
+              <textarea
+                ref={textareaRef}
+                className="code-editor-textarea"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={handleEditorKeyDown}
+                onScroll={handleEditorScroll}
+                spellCheck={false}
+                aria-label="Programming code editor"
+                rows={15}
+              />
+            </div>
+
+            <div className="stdin-bar">
+              <label htmlFor="custom-stdin">CUSTOM STDIN INPUT</label>
+              <textarea
+                id="custom-stdin"
+                rows={2}
+                value={customInput}
+                onChange={(e) => setCustomInput(e.target.value)}
+                placeholder="Enter test input..."
+              />
+            </div>
           </div>
 
-          <div className="editor-actions">
-            <button
-              type="button"
-              className="btn btn-run"
-              onClick={handleRunCode}
-              disabled={isRunningCode}
-            >
-              {isRunningCode ? "Running..." : "Run Code ▶"}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => callMentorApi("check")}
-              disabled={isLoadingMentor}
-            >
-              {isLoadingMentor ? "Checking..." : "Check Logic & Syntax"}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => callMentorApi("hint")}
-              disabled={isLoadingMentor}
-            >
-              {hintsEnabled ? "Get Indirect Hint ✦" : "Hints Disabled"}
-            </button>
-          </div>
-
-          {/* Real Code Execution & Expected vs Actual Output Console */}
           {runResult && (
             <div
               className={`run-output-panel ${
@@ -843,8 +833,10 @@ function Practice() {
           <div className="ai-tip mentor-panel" role="status">
             <span className="ai-tip-icon">✦</span>
             <div>
-              <strong>CodeMentor AI (Open-Source LLM Tutor)</strong>
-              <p>{mentorResponse}</p>
+              <strong>CodeMentor AI</strong>
+              <div style={{ marginTop: "4px", color: "#cbd5e1" }}>
+                {renderFormattedText(mentorResponse)}
+              </div>
             </div>
           </div>
         </div>
@@ -853,4 +845,4 @@ function Practice() {
   );
 }
 
-export default Practice;
+export default Practice; 

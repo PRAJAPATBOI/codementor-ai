@@ -4,18 +4,39 @@ import {
   Routes,
   Route,
   Link,
+  Navigate,
   useLocation,
 } from "react-router-dom";
 
 import Home from "./pages/Home";
+import Auth from "./pages/Auth";
+import Dashboard from "./pages/Dashboard";
+import Practice from "./pages/Practice";
 import About from "./pages/About";
 import Help from "./pages/Help";
 import Contact from "./pages/Contact";
-import Practice from "./pages/Practice";
 
 import "./App.css";
 
-function Navbar() {
+const AUTH_STORAGE_KEY = "codementor_verified_user";
+
+function loadStoredUser() {
+  try {
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function ProtectedRoute({ user, children }) {
+  if (!user) {
+    return <Navigate to="/auth" replace />;
+  }
+  return children;
+}
+
+function Navbar({ user, onLogout }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const location = useLocation();
 
@@ -26,7 +47,25 @@ function Navbar() {
   return (
     <header className="site-header">
       <Link to="/" className="brand" onClick={closeMenu}>
-        CodeMentor <span>AI</span>
+        <span className="brand-emblem" aria-hidden="true">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <polyline points="16 18 22 12 16 6" />
+            <polyline points="8 6 2 12 8 18" />
+          </svg>
+        </span>
+        <span className="brand-wordmark">
+          Code<span>Mentor</span>
+        </span>
+        <span className="brand-ai-pill">AI</span>
       </Link>
 
       <button
@@ -52,6 +91,21 @@ function Navbar() {
           Home
         </Link>
 
+        {user && (
+          <Link
+            to="/dashboard"
+            className={
+              location.pathname === "/dashboard" ||
+              location.pathname.startsWith("/practice")
+                ? "active"
+                : ""
+            }
+            onClick={closeMenu}
+          >
+            Dashboard
+          </Link>
+        )}
+
         <Link
           to="/help"
           className={location.pathname === "/help" ? "active" : ""}
@@ -75,20 +129,72 @@ function Navbar() {
         >
           Contact
         </Link>
+
+        {user ? (
+          <button
+            type="button"
+            className="nav-auth-btn logout"
+            onClick={() => {
+              closeMenu();
+              onLogout();
+            }}
+          >
+            Sign Out
+          </button>
+        ) : (
+          <Link to="/auth" className="nav-auth-btn" onClick={closeMenu}>
+            Sign In
+          </Link>
+        )}
       </nav>
     </header>
   );
 }
 
 function App() {
+  const [user, setUser] = useState(loadStoredUser);
+
+  function handleAuthSuccess(userData) {
+    setUser(userData);
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(userData));
+  }
+
+  function handleLogout() {
+    setUser(null);
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+  }
+
   return (
     <BrowserRouter>
-      <Navbar />
+      <Navbar user={user} onLogout={handleLogout} />
 
       <main>
         <Routes>
-          <Route path="/" element={<Home />} />
-          <Route path="/practice" element={<Practice />} />
+          <Route path="/" element={<Home user={user} />} />
+          <Route
+            path="/auth"
+            element={<Auth user={user} onAuthSuccess={handleAuthSuccess} />}
+          />
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute user={user}>
+                <Dashboard user={user} />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/practice/:lang"
+            element={
+              <ProtectedRoute user={user}>
+                <Practice user={user} />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/practice"
+            element={<Navigate to="/dashboard" replace />}
+          />
           <Route path="/about" element={<About />} />
           <Route path="/help" element={<Help />} />
           <Route path="/contact" element={<Contact />} />
