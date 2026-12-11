@@ -202,7 +202,7 @@ def hash_otp(email, otp):
     return hashlib.sha256(f"{email.lower()}:{otp}".encode("utf-8")).hexdigest()
 
 
-def send_otp_email(recipient_email: str, otp_code: str) -> None:
+def send_otp_email(recipient_email: str, otp_code: str) -> bool:
     brevo_key = os.getenv("BREVO_API_KEY", "").strip()
     sender_email = os.getenv("SMTP_EMAIL", "prajapatramesh520@gmail.com").strip()
 
@@ -232,7 +232,7 @@ def send_otp_email(recipient_email: str, otp_code: str) -> None:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 if resp.status not in (200, 201, 202):
                     raise RuntimeError("Brevo email API failed.")
-            return
+            return True
         except urllib.error.HTTPError as exc:
             error_body = exc.read().decode("utf-8", errors="ignore")
             print(f"Brevo API error {exc.code}: {error_body}", flush=True)
@@ -241,7 +241,7 @@ def send_otp_email(recipient_email: str, otp_code: str) -> None:
     # Local fallback using Gmail SMTP
     smtp_password = os.getenv("SMTP_APP_PASSWORD", "").strip()
     if not sender_email or not smtp_password:
-        raise RuntimeError("Email credentials not configured.")
+        return False
 
     msg = EmailMessage()
     msg["Subject"] = "Your CodeMentor AI Verification Code"
@@ -255,6 +255,7 @@ def send_otp_email(recipient_email: str, otp_code: str) -> None:
     with smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=15) as server:
         server.login(sender_email, smtp_password)
         server.send_message(msg)
+    return True
 
 
 def get_active_key(custom_key):
