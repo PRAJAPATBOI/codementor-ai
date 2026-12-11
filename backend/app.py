@@ -224,13 +224,19 @@ def send_otp_email(recipient_email: str, otp_code: str) -> None:
                 "accept": "application/json",
                 "api-key": brevo_key,
                 "content-type": "application/json",
+                "User-Agent": "Mozilla/5.0",
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            if resp.status not in (200, 201, 202):
-                raise RuntimeError("Brevo email API failed.")
-        return
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                if resp.status not in (200, 201, 202):
+                    raise RuntimeError("Brevo email API failed.")
+            return
+        except urllib.error.HTTPError as exc:
+            error_body = exc.read().decode("utf-8", errors="ignore")
+            print(f"Brevo API error {exc.code}: {error_body}", flush=True)
+            raise RuntimeError(f"Email API error ({exc.code}): {error_body}")
 
     # Local fallback using Gmail SMTP
     smtp_password = os.getenv("SMTP_APP_PASSWORD", "").strip()
